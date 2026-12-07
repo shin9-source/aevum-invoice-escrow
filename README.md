@@ -187,15 +187,19 @@ tUSD8: 6 passed. `make check` green.
 | Local fork (440050) | `0x200c2010ba06bb1A9730995f389299f7db3966fa` | tUSD8 (real, forked) | `0xfd1e3180ffac3073bb8cce9a723a90c8a1ebe17ac01bbe0cd209463922e3c93d` (block 4,931,170, gas 1,913,401) |
 
 **Why testnet is TBD:** the web faucet only pays addresses that already hold ETH/USDT/USDC
-on Ethereum mainnet (this wallet holds none), and the Discord `/faucet` (1 tQDAY + 5 tUSD8,
-once per account) needs a Discord account, which the builder does not have. Deploying to
-testnet is blocked on that, not on the code: `make deploy-escrow-aevum ACCOUNT=<keystore>`
-is ready, and the fork deployment above is byte-identical code against the real tUSD8.
+on Ethereum mainnet — verified 7 Dec 2026 ~15:03 WIB via the faucet's own eligibility
+endpoint (`/gasapi/eligibility` → `{"eligible":false}` for the burner, and also for
+shiin.ai and the vAPI wallet, all of which hold no mainnet ETH/USDT/USDC). The faucet's
+tUSD8 endpoint additionally rejects non-browser requests and needs a browser bot-check.
+The remaining path is the Discord `/faucet` (1 tQDAY + 5 tUSD8, once per account),
+which needs a Discord account — see `~/workspace/project-hunt/aevum-faucet-instructions-20261207.md`.
+Deploying to testnet is blocked on that, not on the code: `make deploy-escrow-aevum ACCOUNT=<keystore>`
+is ready, the small-scale testnet demo is scripted in `tools/demo-testnet.sh`
+(+ `contracts/script/GaslessPayTestnet.s.sol` for the gasless step), and the fork
+deployment above is byte-identical code against the real tUSD8.
 
-**Deployed from:** starter-kit HEAD `e87bcff` + the uncommitted Invoice Escrow changes in
-this tree (see `git status`). The exact submit commit will be recorded here after the repo
-is pushed to GitHub — the fork deployment above corresponds to this tree, not to a
-different commit.
+**Deployed from:** this repo, commit `e315afe` (https://github.com/shin9-source/aevum-invoice-escrow).
+The fork deployment above corresponds to this tree.
 
 **Verification:** contract verification on `explorer-test.qday.info` is not available yet
 (kit-documented). Verify by matching the deployed bytecode against a local build:

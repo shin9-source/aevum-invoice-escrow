@@ -32,7 +32,7 @@ from this demo.
 | Deploy block | 4,931,170 |
 | Deploy gas | 1,913,401 |
 | Token | tUSD8 `0x456569838f1d43009A91ebA4263147Afd7233483` (6 decimals) |
-| Deployed from | starter-kit HEAD `e87bcff` + the Invoice Escrow changes in this tree |
+| Deployed from | this repo, commit `e315afe` (https://github.com/shin9-source/aevum-invoice-escrow) |
 
 ## Demo run — 5 Dec 2026 (script: `tools/demo-fork.sh`)
 
@@ -106,12 +106,26 @@ block 4,930,423, gas 1,921,081) with identical invoice ids and identical outcome
 (A Completed, B Refunded, C Funded). That fork died when the VM was replaced; the
 run above is the current, reproducible one.
 
-## Testnet (44005) — TBD
+## Testnet (44005) — TBD (blocked on faucet, not on code)
 
-No testnet transactions yet: the web faucet only pays addresses holding ETH/USDT/USDC
-on Ethereum mainnet, and Discord `/faucet` needs a Discord account the builder does
-not have. `make deploy-escrow-aevum ACCOUNT=<keystore>` is ready; this section will
-be filled with the testnet deploy tx + demo txs once tokens are available.
+No testnet transactions yet. Status 7 Dec 2026 ~15:05 WIB:
+
+- **Web faucet VERIFIED ineligible for this wallet.** The faucet's own endpoint
+  `GET /gasapi/eligibility?address=0x4bB6…Bb38` returns `{"eligible":false}` — the
+  recipient must hold ≥ 0.0001 ETH or ≥ 1 USDT/USDC on Ethereum mainnet, and the
+  burner holds none (shiin.ai and the vAPI wallet were checked too: also ineligible).
+  The tUSD8 drip endpoint (`POST /api/tusd8/<address>`) rejects non-browser requests
+  ("Request origin rejected") and needs a browser bot-check (Turnstile/reCAPTCHA).
+  On-chain re-check after the attempt: burner tQDAY 0, tUSD8 0.
+- **Remaining path: Discord `/faucet`** (1 tQDAY + 5 tUSD8, once per Discord account)
+  — needs the user's Discord from their phone. Exact steps:
+  `~/workspace/project-hunt/aevum-faucet-instructions-20261207.md`.
+- **Repo is public:** https://github.com/shin9-source/aevum-invoice-escrow
+  (commit `e315afe`). `make check` green 7 Dec 2026 (46 unit + 6 fork + typecheck).
+- **Ready to run the moment tokens land:** `make deploy-escrow-aevum ACCOUNT=<keystore>`,
+  then the small-scale demo in `tools/demo-testnet.sh` (Invoice A 2+2, B 1 with
+  dispute→refund, C 1 gasless via `contracts/script/GaslessPayTestnet.s.sol`).
+  This section will be filled with the testnet deploy tx + demo txs once tokens are available.
 
 ## Test results (`make check`, 5 Dec 2026)
 
