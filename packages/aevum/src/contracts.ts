@@ -40,3 +40,70 @@ export const checkoutAbi = parseAbi([
   "error ZeroAmount()",
   "error ZeroAddress()",
 ]);
+
+export type InvoiceStatus = 0 | 1 | 2 | 3 | 4 | 5;
+
+export interface InvoiceMilestone {
+  amount: bigint;
+  releaseAfter: bigint;
+  released: boolean;
+  refunded: boolean;
+  disputed: boolean;
+  disputeOpenedAt: bigint;
+}
+
+export interface Invoice {
+  merchant: Address;
+  payer: Address;
+  arbiter: Address;
+  createdAt: bigint;
+  expiresAt: bigint;
+  totalAmount: bigint;
+  status: InvoiceStatus;
+  memo: string;
+  milestones: readonly InvoiceMilestone[];
+}
+
+/** ABI of contracts/src/InvoiceEscrow.sol. */
+export const invoiceEscrowAbi = parseAbi([
+  "function token() view returns (address)",
+  "function owner() view returns (address)",
+  "function paused() view returns (bool)",
+  "function DISPUTE_TIMEOUT() view returns (uint256)",
+  "function createInvoice(address arbiter, (uint256 amount, uint64 releaseAfter)[] milestones, uint64 expiresAt, string memo) returns (bytes32)",
+  "function cancelInvoice(bytes32 invoiceId)",
+  "function pay(bytes32 invoiceId, uint256 amount)",
+  "function payWithAuthorization(bytes32 invoiceId, address from, uint256 amount, uint256 validAfter, uint256 validBefore, uint8 v, bytes32 r, bytes32 s)",
+  "function authorizationNonce(bytes32 invoiceId) view returns (bytes32)",
+  "function confirmMilestone(bytes32 invoiceId, uint256 index)",
+  "function releaseMilestone(bytes32 invoiceId, uint256 index)",
+  "function openDispute(bytes32 invoiceId, uint256 index, string reason)",
+  "function resolveDispute(bytes32 invoiceId, uint256 index, bool releaseToMerchant)",
+  "function resolveDisputeTimeout(bytes32 invoiceId, uint256 index)",
+  "function invoiceOf(bytes32 invoiceId) view returns ((address merchant, address payer, address arbiter, uint64 createdAt, uint64 expiresAt, uint256 totalAmount, uint8 status, string memo, (uint256 amount, uint64 releaseAfter, bool released, bool refunded, bool disputed, uint64 disputeOpenedAt)[] milestones))",
+  "function statusOf(bytes32 invoiceId) view returns (uint8)",
+  "function isPaid(bytes32 invoiceId) view returns (bool)",
+  "function milestoneCount(bytes32 invoiceId) view returns (uint256)",
+  "function milestoneOf(bytes32 invoiceId, uint256 index) view returns ((uint256 amount, uint64 releaseAfter, bool released, bool refunded, bool disputed, uint64 disputeOpenedAt))",
+  "event InvoiceCreated(bytes32 indexed invoiceId, address indexed merchant, address indexed arbiter, uint256 totalAmount, uint64 expiresAt, string memo)",
+  "event InvoicePaid(bytes32 indexed invoiceId, address indexed payer, uint256 amount)",
+  "event MilestoneReleased(bytes32 indexed invoiceId, uint256 indexed index, address indexed to, uint256 amount)",
+  "event MilestoneRefunded(bytes32 indexed invoiceId, uint256 indexed index, address indexed to, uint256 amount)",
+  "event DisputeOpened(bytes32 indexed invoiceId, uint256 indexed index, address indexed by, string reason)",
+  "event DisputeResolved(bytes32 indexed invoiceId, uint256 indexed index, address indexed resolvedBy, bool releasedToMerchant)",
+  "event InvoiceCancelled(bytes32 indexed invoiceId, address indexed merchant)",
+  "error WrongAmount(uint256 expected, uint256 actual)",
+  "error WrongStatus(uint8 expected, uint8 actual)",
+  "error NotPayer()",
+  "error NotMerchant()",
+  "error NotArbiter()",
+  "error MilestoneSettled()",
+  "error MilestoneDisputed()",
+  "error MilestoneNotDisputed()",
+  "error TooEarly(uint64 releaseAfter)",
+  "error DisputeNotTimedOut()",
+  "error Expired()",
+  "error NotFound()",
+  "error ZeroAmount()",
+  "error ZeroAddress()",
+]);

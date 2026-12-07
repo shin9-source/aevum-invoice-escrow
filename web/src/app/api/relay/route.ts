@@ -11,19 +11,21 @@ import {
   type Hex,
 } from "viem";
 import { nonceManager, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
-import { aevumFork, checkoutAbi, isAnvilAccount, localAnvil, TUSD8_DECIMALS } from "@aevum-kit/aevum";
+import { aevumFork, checkoutAbi, invoiceEscrowAbi, isAnvilAccount, localAnvil, TUSD8_DECIMALS } from "@aevum-kit/aevum";
 import { defaultNetwork, networkByChainId, type Network } from "@/lib/env";
 import { explain } from "@/lib/errors";
 import { priceOf } from "@/lib/order";
 
 /**
- * The relayer behind "Gasless" checkout. The buyer only signs; this route submits
- * Checkout.payWithAuthorization and pays the gas from RELAYER_PRIVATE_KEY.
+ * The relayer behind "Gasless" checkout — and behind gasless invoice funding.
+ * The buyer only signs; this route submits payWithAuthorization and pays the gas
+ * from RELAYER_PRIVATE_KEY.
  *
  * Anyone on the internet can call this route, and every transaction it sends costs YOUR gas.
  * The rails, in the order they run:
- *  1. Only YOUR Checkout, only payWithAuthorization. It never forwards arbitrary calls.
- *  2. Only the price your app set for that order (priceOf). Dust payments to burn gas are refused.
+ *  1. Only YOUR Checkout / InvoiceEscrow, only payWithAuthorization. It never forwards arbitrary calls.
+ *  2. Only the price your app set for that order (priceOf), or the invoice total read ON-CHAIN
+ *     for an invoice. Dust payments to burn gas are refused.
  *  3. Not already paid, and not already being submitted.
  *  4. Simulated first, so a bad or expired signature costs nothing.
  *  5. Rate limits per IP and per payer, and a daily cap on transactions.
@@ -119,7 +121,11 @@ function networkFor(chainId: unknown): Network | undefined {
 export async function GET(req: Request) {
   const net = networkFor(new URL(req.url).searchParams.get("chainId"));
   const account = net ? usable(relayer(), net) : undefined;
-  return NextResponse.json({ enabled: Boolean(account && net?.checkout), relayer: account?.address ?? null });
+  return NextResponse.json({
+    enabled: Boolean(account && net?.checkout),
+    escrowEnabled: Boolean(account && net?.escrow),
+    relayer: account?.address ?? null,
+  });
 }
 
 export async function POST(req: Request) {
@@ -132,10 +138,111 @@ export async function POST(req: Request) {
     return fail("Invalid JSON.");
   }
 
-  // Only networks the app is configured for, and only their Checkout.
+  // Only networks the app is configured for.
   const net = networkFor(body.chainId);
   if (!net) return fail("This network isn't enabled in the app.");
   const account = usable(relayer(), net);
+  if (!account) {
+    return fail(
+      isDev
+        ? `Gasless mode is off on ${net.label}. Set RELAYER_PRIVATE_KEY (not an anvil key, except on local chains) in web/.env.local.`
+        : "Gasless mode isn't available right now. Use Standard mode.",
+      503,
+    );
+  }
+
+  // Invoices take the escrow path (amount verified against the invoice on-chain).
+  if (typeof body.invoiceId === "string") return relayEscrow(net, account, body);
+
+  return relayCheckout(net, account, body);
+}
+
+/** Gasless funding for an InvoiceEscrow invoice. The signed amount must equal the invoice total on-chain. */
+async function relayEscrow(net: Network, account: PrivateKeyAccount, body: Record<string, unknown>) {
+  const escrowAddress = net.escrow;
+  if (!escrowAddress) {
+    return fail(
+      isDev
+        ? `Gasless invoice funding is off on ${net.label}. Set NEXT_PUBLIC_ESCROW_${net.key.toUpperCase()} in web/.env.local.`
+        : "Gasless mode isn't available right now. Use Standard mode.",
+      503,
+    );
+  }
+
+  const { invoiceId, from, amount, validAfter, validBefore, signature } = body;
+  if (
+    !(typeof invoiceId === "string" && isHex(invoiceId) && invoiceId.length === 66) ||
+    !(typeof from === "string" && isAddress(from)) ||
+    !isUint(amount) || !isUint(validAfter) || !isUint(validBefore) ||
+    !(typeof signature === "string" && isHex(signature))
+  ) {
+    return fail("Malformed payment request.");
+  }
+  const now = BigInt(Math.floor(Date.now() / 1000));
+  if (BigInt(validBefore) > now + MAX_WINDOW_SECONDS) return fail("Signature window is too long (max 1 hour).");
+  if (limited(`payer:${from.toLowerCase()}`, PER_PAYER_PER_MINUTE)) return fail("Too many payments from this address. Wait a minute.", 429);
+
+  let v: bigint | undefined, r: Hex, s: Hex, yParity: number | undefined;
+  try {
+    ({ v, r, s, yParity } = parseSignature(signature));
+  } catch {
+    return fail("Invalid signature.");
+  }
+  const vNum = v !== undefined ? Number(v) : 27 + (yParity ?? 0);
+
+  const transport = http();
+  const client = createPublicClient({ chain: net.chain, transport });
+  const wallet = createWalletClient({ account, chain: net.chain, transport });
+
+  const flightKey = `${net.chain.id}:escrow:${(invoiceId as string).toLowerCase()}`;
+  if (!claimInFlight(flightKey)) return fail("This invoice is already being submitted.", 409);
+  try {
+    const invoice = await client.readContract({
+      address: escrowAddress,
+      abi: invoiceEscrowAbi,
+      functionName: "invoiceOf",
+      args: [invoiceId as Hex],
+    });
+    if (invoice.status !== 0) {
+      inFlight.delete(flightKey);
+      return fail("This invoice is already paid, expired or cancelled.", 409);
+    }
+    if (BigInt(amount) !== invoice.totalAmount) {
+      inFlight.delete(flightKey);
+      return fail("The amount doesn't match this invoice's total.");
+    }
+    if (now >= invoice.expiresAt) {
+      inFlight.delete(flightKey);
+      return fail("This invoice expired before it was paid.", 409);
+    }
+    if (overDailyLimit()) {
+      inFlight.delete(flightKey);
+      return fail("The relayer reached its daily limit. Use Standard mode.", 503);
+    }
+
+    const call = {
+      account,
+      address: escrowAddress,
+      abi: invoiceEscrowAbi,
+      functionName: "payWithAuthorization",
+      args: [invoiceId as Hex, from as `0x${string}`, BigInt(amount), BigInt(validAfter), BigInt(validBefore), vNum, r, s],
+    } as const;
+    await client.simulateContract(call);
+    const hash = await wallet.writeContract({ ...call, type: "legacy" });
+    sentToday++;
+    return NextResponse.json({ hash });
+  } catch (e) {
+    inFlight.delete(flightKey);
+    if (e instanceof BaseError && /insufficient funds/i.test(e.message)) {
+      console.error("[relay] relayer is out of gas", account.address);
+      return fail("The relayer is out of gas. Use Standard mode for now.", 503);
+    }
+    return fail(explain(e));
+  }
+}
+
+/** Gasless payment for a Checkout order. The signed amount must equal the app's price. */
+async function relayCheckout(net: Network, account: PrivateKeyAccount, body: Record<string, unknown>) {
   const checkoutAddress = net.checkout;
   if (!account || !checkoutAddress) {
     // Which settings are missing is useful while you build, and nobody else's business once deployed.

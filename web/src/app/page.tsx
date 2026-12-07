@@ -27,6 +27,7 @@ export default function SetupPage() {
   const appChain = net.chain;
   const chainMode = net.key;
   const checkoutAddress = net.checkout;
+  const escrowAddress = net.escrow;
   const { address, isConnected, chainId, connector } = useAccount();
   const onChain = isConnected && chainId === appChain.id;
   const token = useToken();
@@ -41,6 +42,7 @@ export default function SetupPage() {
     query: { enabled: onChain && Boolean(token.address) },
   });
   const code = useBytecode({ address: checkoutAddress, chainId: appChain.id, query: { enabled: Boolean(checkoutAddress) } });
+  const escrowCode = useBytecode({ address: escrowAddress, chainId: appChain.id, query: { enabled: Boolean(escrowAddress) } });
 
   // Wallets don't list tokens on custom networks by themselves. This asks the wallet to show it
   // on the network it is on now (the app's network, since the button only shows when onChain).
@@ -93,6 +95,13 @@ export default function SetupPage() {
         : code.data && code.data !== "0x"
           ? { title: "Checkout contract", status: "ok", value: short(checkoutAddress), detail: "Deployed and reachable." }
           : { title: "Checkout contract", status: "bad", value: short(checkoutAddress), detail: `No contract at this address on ${appChain.name}. Check the address in web/.env.local.` },
+    !escrowAddress
+      ? { title: "InvoiceEscrow contract", status: "warn", value: "not set", detail: chainMode === "aevum" ? "Deploy it with `make deploy-escrow-aevum`, then set NEXT_PUBLIC_ESCROW_AEVUM in web/.env.local." : chainMode === "fork" ? "Deploy it with `make deploy-escrow-fork`, then set NEXT_PUBLIC_ESCROW_FORK in web/.env.local." : "Deploy it with `make deploy-escrow-local`, then set NEXT_PUBLIC_ESCROW_LOCAL in web/.env.local." }
+      : escrowCode.isLoading
+        ? { title: "InvoiceEscrow contract", status: "idle", value: short(escrowAddress), detail: "Looking it up…" }
+        : escrowCode.data && escrowCode.data !== "0x"
+          ? { title: "InvoiceEscrow contract", status: "ok", value: short(escrowAddress), detail: "Milestone escrow deployed and reachable. Create an invoice from the Invoices page." }
+          : { title: "InvoiceEscrow contract", status: "bad", value: short(escrowAddress), detail: `No contract at this address on ${appChain.name}. Check the address in web/.env.local.` },
   ];
 
   const passed = checks.filter((c) => c.status === "ok").length;
